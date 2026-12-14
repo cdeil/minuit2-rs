@@ -191,6 +191,9 @@ def parse_args() -> argparse.Namespace:
         help="Rust command prefix; workload id is appended as final argument",
     )
     parser.add_argument("--report-dir", default=str(DEFAULT_REPORT_DIR), help="Output report directory")
+    parser.add_argument(
+        "--fail-on-mismatch", action="store_true", help="Exit with an error on any unwaived warning or failure"
+    )
     return parser.parse_args()
 
 
@@ -301,9 +304,9 @@ def main() -> int:
             "",
             "## Artifacts",
             "",
-            "- `reports/verification/diff_results.csv`",
-            "- `reports/verification/raw/ref/*.json`",
-            "- `reports/verification/raw/rust/*.json`",
+            f"- `{csv_path.relative_to(REPO_ROOT)}`",
+            f"- `{raw_ref_dir.relative_to(REPO_ROOT)}/*.json`",
+            f"- `{raw_rust_dir.relative_to(REPO_ROOT)}/*.json`",
             "",
             "## Notes",
             "",
@@ -318,7 +321,7 @@ def main() -> int:
     print(f"Wrote {csv_path.relative_to(REPO_ROOT)}")
     print(f"Wrote {summary_path.relative_to(REPO_ROOT)}")
     print(f"Status counts: pass={counts['pass']} warn={counts['warn']} fail={counts['fail']}")
-    return 0
+    return int(args.fail_on_mismatch and counts["pass"] != len(rows))
 
 
 if __name__ == "__main__":

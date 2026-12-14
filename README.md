@@ -1021,6 +1021,20 @@ The differential suite uses the earlier `v6-36-08` pin. Its supplied-Hessian
 workload has free parameters, for which the gradient term is zero.
 The analytical `FCNGradient` path expects external gradients.
 
+To compare all 15 workloads against exactly ROOT `v6-42-00`, run:
+
+```bash
+scripts/check_root_6_42_parity.sh
+```
+
+The command builds standalone Minuit2 from a shallow sparse checkout, runs
+both C++ analytical curvature probes, and applies the existing 218 parity
+rules and workload tolerances. The workloads give byte-identical results
+with ROOT 6.36.08 and 6.42.00. The separate C++ analytical curvature probe
+exercises the changed bounded seed formula. The command writes the
+`v6-42-00` reports under `target/root-v6-42-00`. The default `v6-36-08`
+verification also tracks a separate source-symbol and coverage baseline.
+
 ### High-Confidence Areas
 
 - Numerical correctness: [`parity/parity_ulp.json`](parity/parity_ulp.json) compares 218 fields: 80 exact, 138 measured, 0 registered divergences, 0 outside tolerance.
