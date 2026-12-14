@@ -319,6 +319,104 @@ pub fn find_crossing(
     MnCross::invalid(nfcn_total)
 }
 
+/// Bracket a profiled crossing using feasible external distances from the minimum.
+pub(super) fn find_bounded_crossing(
+    fcn: &dyn FCN,
+    minimum: &FunctionMinimum,
+    par: usize,
+    direction: f64,
+    tolerance: f64,
+    maxcalls: usize,
+    strategy: &MnStrategy,
+) -> MnCross {
+    let p = minimum.user_state().parameter(par);
+    let initial_step = p.error();
+    let up = minimum.up();
+    if !(initial_step > 0.0 && initial_step.is_finite() && up > 0.0 && up.is_finite()) {
+        return MnCross::invalid(0);
+    }
+    let bound = if direction > 0.0 && p.has_upper_limit() {
+        Some(p.upper_limit())
+    } else if direction < 0.0 && p.has_lower_limit() {
+        Some(p.lower_limit())
+    } else {
+        None
+    };
+    let max_distance = bound.map_or(f64::INFINITY, |b| ((b - p.value()) * direction).max(0.0));
+    let mgr_strategy = MnStrategy::new(strategy.strategy().saturating_sub(1));
+    let mut distance = initial_step.min(max_distance);
+    let mut inner = 0.0;
+    let mut outer = None;
+    let mut nfcn = 0;
+    let mut best = None;
+    let mut best_error = 0.01 * up;
+
+    for _ in 0..64 {
+        let trial = p.value() + direction * distance;
+        let bound_value =
+            bound.filter(|&b| distance >= max_distance || (trial - b) * direction >= 0.0);
+        let value = bound_value.unwrap_or(trial);
+        let remaining = maxcalls.saturating_sub(nfcn);
+        if remaining == 0 {
+            return MnCross::call_limit_reached(nfcn);
+        }
+        let result = run_migrad_fixed(
+            fcn,
+            minimum,
+            par,
+            value,
+            &mgr_strategy,
+            0.5 * tolerance,
+            remaining,
+        );
+        nfcn += result.nfcn();
+        if result.reached_call_limit() {
+            return MnCross::call_limit_reached(nfcn);
+        }
+        if !result.is_valid() || !result.fval().is_finite() {
+            return MnCross::invalid(nfcn);
+        }
+        let delta = result.fval() - minimum.fval();
+        if delta < -0.01 * up {
+            return MnCross::new_minimum_found(result.user_state().clone(), nfcn);
+        }
+
+        let error = delta - up;
+        if bound_value.is_some() && error < 0.0 {
+            return MnCross::bounded_endpoint(result.user_state().clone(), nfcn);
+        }
+        // Keep the crossing multiplier relative to the original Hesse error.
+        // Clipping a trial to a physical limit does not change this reference.
+        let multiplier = (value - p.value()) * direction / initial_step - 1.0;
+        if error.abs() <= 0.0001 * up {
+            return MnCross::valid(multiplier, result.user_state().clone(), nfcn);
+        }
+        if error.abs() < best_error {
+            best = Some((multiplier, result.user_state().clone()));
+            best_error = error.abs();
+        }
+
+        if error > 0.0 {
+            outer = Some(distance);
+        } else {
+            inner = distance;
+        }
+        let next = outer.map_or_else(
+            || (2.0 * distance).min(max_distance),
+            |outer: f64| inner.midpoint(outer),
+        );
+        if !next.is_finite() || next.to_bits() == distance.to_bits() {
+            break;
+        }
+        distance = next;
+    }
+
+    best.map_or_else(
+        || MnCross::invalid(nfcn),
+        |(multiplier, state)| MnCross::valid(multiplier, state, nfcn),
+    )
+}
+
 /// Run Migrad with one parameter fixed at a given value.
 fn run_migrad_fixed(
     fcn: &dyn FCN,

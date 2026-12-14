@@ -66,6 +66,13 @@ impl MnCross {
         }
     }
 
+    pub(super) fn bounded_endpoint(state: MnUserParameterState, nfcn: usize) -> Self {
+        Self {
+            is_at_limit: true,
+            ..Self::valid(0.0, state, nfcn)
+        }
+    }
+
     /// Call limit reached.
     #[must_use]
     pub fn call_limit_reached(nfcn: usize) -> Self {

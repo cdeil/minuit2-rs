@@ -16,6 +16,9 @@ use crate::minimum::FunctionMinimum;
 use crate::strategy::MnStrategy;
 
 /// Compute MINOS asymmetric errors.
+///
+/// A bounded profile that reaches the parameter limit before the requested
+/// objective level returns a valid endpoint at the limit and sets its limit flag.
 /// # Examples
 ///
 /// ```
@@ -225,80 +228,41 @@ impl<'a> MnMinos<'a> {
             maxcalls
         };
 
-        let user_state = self.minimum.user_state();
-        let p = user_state.parameter(par);
-        let err = p.error();
-        let val = p.value();
-        let pdir = direction * err;
-        let pmid = val + pdir;
-        function_cross::find_crossing(
-            self.fcn,
-            self.minimum,
-            par,
-            pmid,
-            pdir,
-            toler,
-            maxcalls,
-            &self.strategy,
-        )
+        self.crossing(par, direction, toler, maxcalls)
     }
 
     fn find_crossing(&self, par: usize, direction: f64) -> MnCross {
         let nvar = self.minimum.n_variable_params();
         let maxcalls = self.max_calls.unwrap_or_else(|| default_cross_calls(nvar));
+        self.crossing(par, direction, self.tolerance, maxcalls)
+    }
 
-        let user_state = self.minimum.user_state();
-        let p = user_state.parameter(par);
-        let err = p.error();
-        let val = p.value();
-
-        // Check if parameter is fixed
+    fn crossing(&self, par: usize, direction: f64, tolerance: f64, maxcalls: usize) -> MnCross {
+        let p = self.minimum.user_state().parameter(par);
         if p.is_fixed() || p.is_const() {
             return MnCross::invalid(0);
         }
 
-        // The scan direction: parameter error scaled by direction
-        let pdir = direction * err;
-
-        // Starting point: current value + step in direction
-        let pmid = val + pdir;
-
-        // Check limits
-        if direction > 0.0 && p.has_upper_limit() && pmid > p.upper_limit() {
-            let pmid = p.upper_limit() - 1e-6 * (p.upper_limit() - val).abs().max(1e-10);
-            return function_cross::find_crossing(
+        if p.has_lower_limit() || p.has_upper_limit() {
+            return function_cross::find_bounded_crossing(
                 self.fcn,
                 self.minimum,
                 par,
-                pmid,
-                pdir,
-                self.tolerance,
+                direction,
+                tolerance,
                 maxcalls,
                 &self.strategy,
             );
         }
 
-        if direction < 0.0 && p.has_lower_limit() && pmid < p.lower_limit() {
-            let pmid = p.lower_limit() + 1e-6 * (val - p.lower_limit()).abs().max(1e-10);
-            return function_cross::find_crossing(
-                self.fcn,
-                self.minimum,
-                par,
-                pmid,
-                pdir,
-                self.tolerance,
-                maxcalls,
-                &self.strategy,
-            );
-        }
-
+        let pdir = direction * p.error();
         function_cross::find_crossing(
             self.fcn,
             self.minimum,
             par,
-            pmid,
+            p.value() + pdir,
             pdir,
-            self.tolerance,
+            tolerance,
             maxcalls,
             &self.strategy,
         )
