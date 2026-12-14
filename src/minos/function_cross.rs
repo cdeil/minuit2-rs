@@ -134,6 +134,58 @@ pub fn find_crossing(
     let f1 = migrad2.fval();
     let a1 = aopt;
 
+    // On a steep profile both trials can overshoot by more than the crossing
+    // tolerance. Bracket against the minimum for unbounded parameters. A
+    // limit can shift the midpoint away from the original error step.
+    let target = fmin + up;
+    let a_min = (p.value() - pmid) / pdir;
+    if !limset && f0 - target > tlf && f1 - target > tlf && a_min.is_finite() && a_min < a1 {
+        let mut inner = (a_min, -up);
+        let mut outer = (a1, f1 - target);
+        for _ in 0..30 {
+            let remaining = maxcalls.saturating_sub(nfcn_total);
+            if remaining == 0 {
+                return MnCross::call_limit_reached(nfcn_total);
+            }
+            let fraction = -inner.1 / (outer.1 - inner.1);
+            let a = if (0.2..=0.8).contains(&fraction) {
+                inner.0 + fraction * (outer.0 - inner.0)
+            } else {
+                inner.0.midpoint(outer.0)
+            };
+            let mgr = run_migrad_fixed(
+                fcn,
+                minimum,
+                par,
+                pmid + a * pdir,
+                &mgr_strategy,
+                mgr_tlr,
+                remaining,
+            );
+            nfcn_total += mgr.nfcn();
+            if mgr.reached_call_limit() {
+                return MnCross::call_limit_reached(nfcn_total);
+            }
+            if !mgr.is_valid() || !mgr.fval().is_finite() {
+                return MnCross::invalid(nfcn_total);
+            }
+            if is_new_minimum(mgr.fval(), fmin, fmin_delta) {
+                return MnCross::new_minimum_found(mgr.user_state().clone(), nfcn_total);
+            }
+
+            let delta = mgr.fval() - target;
+            if delta.abs() < 0.1 * tlf {
+                return MnCross::valid(a, mgr.user_state().clone(), nfcn_total);
+            }
+            if delta < 0.0 {
+                inner = (a, delta);
+            } else {
+                outer = (a, delta);
+            }
+        }
+        return MnCross::invalid(nfcn_total);
+    }
+
     // --- Phase 5: Ensure positive slope ---
     let f_left = f0;
     let a_left = a0;
