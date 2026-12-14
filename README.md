@@ -1016,9 +1016,19 @@ scripts/run_full_verification.sh v6-36-08
 The transformation of supplied external curvature at parameter limits follows
 [ROOT v6-42-00](https://github.com/root-project/root/blob/ee60383227ba1b4eae87494b483c1c274c06b204/math/minuit2/src/AnalyticalGradientCalculator.cxx#L68-L165).
 It includes the gradient times the second derivative of the bound transformation.
-The differential suite uses the earlier `v6-36-08` pin. Its supplied-Hessian
-workload has free parameters, for which the gradient term is zero.
 The analytical `FCNGradient` path expects external gradients.
+
+To compare all 15 workloads against exactly ROOT `v6-42-00`, run:
+
+```bash
+scripts/check_root_6_42_parity.sh
+```
+
+The command builds standalone Minuit2 from a shallow sparse checkout, runs
+both analytical curvature probes, and applies the existing 218 parity rules
+and workload tolerances. It writes the `v6-42-00` reports under
+`target/root-v6-42-00`. The default `v6-36-08` verification also tracks a
+separate source-symbol and coverage baseline.
 
 ### High-Confidence Areas
 

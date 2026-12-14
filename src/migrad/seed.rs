@@ -459,10 +459,16 @@ mod tests {
         let seed =
             MigradSeedGenerator::generate_with_gradient(&DoubleWell, &trafo, &MnStrategy::new(1));
 
-        let x_end = seed.state().parameters().vec()[0];
+        // Both pinned ROOT libraries take eight calls and leave y unchanged.
+        // See tools/root_evidence/analytical_curvature.cpp for the C++ check.
+        let point = seed.state().parameters().vec();
+        let x_end = point[0];
+        let root_x_end = 0.986_125_447_723_324_4;
+        assert_eq!(seed.state().nfcn(), 8);
+        assert_eq!(point[1], 0.5);
         assert!(
-            (x_end - 0.1).abs() > 0.5,
-            "the escape did not move x from 0.1: x = {x_end}"
+            (x_end - root_x_end).abs() < 1e-10,
+            "seed x = {x_end}, ROOT x = {root_x_end}"
         );
         let g2 = seed.state().gradient().g2();
         let expected_x = 12.0 * x_end * x_end - 4.0;

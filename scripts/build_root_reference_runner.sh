@@ -15,13 +15,20 @@ REPO_URL="https://github.com/root-project/root.git"
 mkdir -p "$(dirname "$ROOT_REF_DIR")"
 
 if [[ ! -d "$ROOT_REF_DIR/.git" ]]; then
-  git clone --filter=blob:none --no-checkout "$REPO_URL" "$ROOT_REF_DIR"
+  git clone --depth=1 --filter=blob:none --single-branch --branch "$ROOT_TAG" \
+    --no-checkout "$REPO_URL" "$ROOT_REF_DIR"
+else
+  git -C "$ROOT_REF_DIR" fetch --depth=1 --no-tags --force origin \
+    "refs/tags/$ROOT_TAG:refs/tags/$ROOT_TAG"
 fi
 
-git -C "$ROOT_REF_DIR" fetch --tags --force origin "$ROOT_TAG"
-git -C "$ROOT_REF_DIR" sparse-checkout init --no-cone
+ROOT_COMMIT=$(git -C "$ROOT_REF_DIR" rev-parse "refs/tags/$ROOT_TAG^{commit}")
+if [[ -n "${ROOT_EXPECTED_COMMIT:-}" && "$ROOT_COMMIT" != "$ROOT_EXPECTED_COMMIT" ]]; then
+  echo "ROOT $ROOT_TAG is $ROOT_COMMIT, expected $ROOT_EXPECTED_COMMIT" >&2
+  exit 1
+fi
 # Standalone Minuit2 references these paths in ROOT tree layout.
-git -C "$ROOT_REF_DIR" sparse-checkout set \
+git -C "$ROOT_REF_DIR" sparse-checkout set --no-cone \
   /math/minuit2 \
   /math/mathcore/inc/Fit \
   /math/mathcore/inc/Math \
@@ -31,16 +38,16 @@ git -C "$ROOT_REF_DIR" sparse-checkout set \
   /LICENSE \
   /LGPL2_1.txt
 
-git -C "$ROOT_REF_DIR" checkout -f "$ROOT_TAG"
+git -C "$ROOT_REF_DIR" checkout --detach -f "$ROOT_COMMIT"
 
 rm -rf "$ROOT_BUILD_DIR"
 cmake -S "$ROOT_REF_DIR/math/minuit2" -B "$ROOT_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$ROOT_OPT_FLAGS" -Dminuit2_inroot=ON -Dminuit2_standalone=ON ${ROOT_CMAKE_EXTRA_ARGS}
-cmake --build "$ROOT_BUILD_DIR" --target Minuit2 -j
+cmake --build "$ROOT_BUILD_DIR" --target Minuit2
 
 ROOT_BUILD_DIR_ABS="$(cd "$ROOT_BUILD_DIR" && pwd)"
 
 rm -rf "$RUNNER_BUILD_DIR"
 cmake -S tools/ref_runner_cpp -B "$RUNNER_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$ROOT_OPT_FLAGS" -DMinuit2_DIR="$ROOT_BUILD_DIR_ABS" ${RUNNER_CMAKE_EXTRA_ARGS}
-cmake --build "$RUNNER_BUILD_DIR" --target ref_runner -j
+cmake --build "$RUNNER_BUILD_DIR" --target ref_runner
 
 echo "$RUNNER_BUILD_DIR/ref_runner"

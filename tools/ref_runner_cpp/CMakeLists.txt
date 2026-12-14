@@ -9,3 +9,6 @@ find_package(Minuit2 CONFIG REQUIRED)
 
 add_executable(ref_runner main.cpp)
 target_link_libraries(ref_runner PRIVATE Minuit2::Minuit2)
+
+add_executable(analytical_curvature_probe EXCLUDE_FROM_ALL ../root_evidence/analytical_curvature.cpp)
+target_link_libraries(analytical_curvature_probe PRIVATE Minuit2::Minuit2)

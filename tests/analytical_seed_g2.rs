@@ -578,3 +578,64 @@ fn strategy2_analytical_seed_contains_the_full_inverse_hessian() {
         }
     }
 }
+
+struct FixedCoupledQuadratic;
+
+impl FCN for FixedCoupledQuadratic {
+    fn value(&self, p: &[f64]) -> f64 {
+        let (x, y, z) = (p[0], p[1], p[2]);
+        2.0 * x * x + 3.0 * x * y + 5.0 * x * z + 7.0 * y * y + 11.0 * y * z + 13.0 * z * z
+    }
+
+    fn has_gradient(&self) -> bool {
+        true
+    }
+
+    fn has_hessian(&self) -> bool {
+        true
+    }
+
+    fn hessian(&self, _: &[f64]) -> Vec<f64> {
+        vec![4.0, 3.0, 14.0, 5.0, 11.0, 26.0]
+    }
+}
+
+impl FCNGradient for FixedCoupledQuadratic {
+    fn gradient(&self, p: &[f64]) -> Vec<f64> {
+        let (x, y, z) = (p[0], p[1], p[2]);
+        vec![
+            4.0 * x + 3.0 * y + 5.0 * z,
+            3.0 * x + 14.0 * y + 11.0 * z,
+            5.0 * x + 11.0 * y + 26.0 * z,
+        ]
+    }
+}
+
+#[test]
+fn strategy2_seed_uses_external_hessian_indices_across_a_fixed_parameter() {
+    let mut fixed = MinuitParameter::new(1, "y", 2.0, 0.1);
+    fixed.fix();
+    let trafo = MnUserTransformation::new(vec![
+        MinuitParameter::with_limits(0, "x", 0.0, 0.1, -1.0, 3.0),
+        fixed,
+        MinuitParameter::new(2, "z", 0.4, 0.1),
+    ]);
+    let seed = MigradSeedGenerator::generate_with_gradient(
+        &FixedCoupledQuadratic,
+        &trafo,
+        &MnStrategy::new(2),
+    );
+    assert!(seed.error().is_valid());
+    assert_eq!(seed.state().nfcn(), 1);
+
+    // ROOT v6-42-00 and the closed-form Hessian agree. At x = 0, J^2 = 3
+    // and x'' = 1, making H_xx = 3 * 4 + 8. The active off-diagonal is
+    // H_xz = sqrt(3) * 5, so det(H) = 20 * 26 - 75 = 445.
+    let g2 = seed.gradient().g2();
+    assert!((g2[0] - 20.0).abs() < 1e-12);
+    assert_eq!(g2[1], 26.0);
+    let inverse = seed.error().matrix();
+    for (i, j, expected) in [(0, 0, 26.0), (0, 1, -5.0 * 3.0_f64.sqrt()), (1, 1, 20.0)] {
+        assert!((inverse[(i, j)] - expected / 445.0).abs() < 1e-14);
+    }
+}
