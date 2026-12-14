@@ -307,7 +307,7 @@ for (x_val, f_val) in &points {
 
 ### MnContours (2D Confidence Regions)
 
-Computes 2D confidence contours for pairs of parameters at the `f_min + UP` level. Returns a set of (x, y) points tracing the contour.
+Computes 2D confidence contours at `f_min + UP`, minimizing over the other free parameters at each point. The search starts from profiled MINOS endpoints and follows rays from the fitted minimum. It traces the connected region reachable along those rays. Check the returned point count before closing or plotting the contour. A failed endpoint, a gap that cannot be refined along its ray, a limit before the requested level, or an unsuccessful fit can leave the result empty or partial.
 
 ```rust
 use minuit2::{MnMigrad, MnHesse, MnContours};
@@ -323,7 +323,7 @@ let min = MnHesse::new().calculate(&fcn, &min);
 
 let contours = MnContours::new(&fcn, &min);
 
-// Compute 20 points on the 1-sigma contour for parameters 0 and 1
+// Request 20 points at f_min + UP for parameters 0 and 1
 let points: Vec<(f64, f64)> = contours.points(0, 1, 20);
 
 for (x, y) in &points {

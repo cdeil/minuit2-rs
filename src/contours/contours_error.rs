@@ -27,7 +27,7 @@ pub struct ContoursError {
     pub x_minos: MinosError,
     /// MINOS errors for the y parameter.
     pub y_minos: MinosError,
-    /// Stored call count; the current contour builder sets this to zero.
+    /// Objective evaluations used by MINOS and contour profiling.
     pub nfcn: usize,
 }
 

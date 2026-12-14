@@ -1379,6 +1379,9 @@ impl Minuit {
     }
 
     /// Trace a contour for two parameters using profile minimization.
+    ///
+    /// The first point is appended to close the contour only if the requested
+    /// number of points was found.
     #[pyo3(signature = (x, y, *, cl=None, size=100))]
     #[expect(
         clippy::needless_pass_by_value,
@@ -1417,8 +1420,8 @@ impl Minuit {
         };
         let contours = MnContours::new(&fcn, min).with_strategy(self.strategy);
         let mut pts = contours.points(idx_x, idx_y, size);
-        if let Some(first) = pts.first().copied() {
-            pts.push(first);
+        if pts.len() == size.max(4) {
+            pts.push(pts[0]);
         }
         let nrows = pts.len();
         let mut arr = Array2::<f64>::zeros((nrows, 2));

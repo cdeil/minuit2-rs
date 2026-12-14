@@ -82,7 +82,14 @@ pub fn find_crossing(
     }
 
     // --- Phase 2: First Migrad at pmid ---
-    let migrad_result = run_migrad_fixed(fcn, minimum, par, pmid, &mgr_strategy, mgr_tlr, maxcalls);
+    let migrad_result = run_migrad_fixed(
+        fcn,
+        minimum,
+        &[(par, pmid)],
+        &mgr_strategy,
+        mgr_tlr,
+        maxcalls,
+    );
 
     let mut nfcn_total = migrad_result.nfcn();
     if !migrad_result.is_valid() {
@@ -119,7 +126,7 @@ pub fn find_crossing(
 
     // --- Phase 4: Second Migrad ---
     let p1 = pmid + aopt * pdir;
-    let migrad2 = run_migrad_fixed(fcn, minimum, par, p1, &mgr_strategy, mgr_tlr, maxcalls);
+    let migrad2 = run_migrad_fixed(fcn, minimum, &[(par, p1)], &mgr_strategy, mgr_tlr, maxcalls);
     nfcn_total += migrad2.nfcn();
 
     if !migrad2.is_valid() {
@@ -158,7 +165,14 @@ pub fn find_crossing(
             return MnCross::limit_reached(nfcn_total);
         }
 
-        let mgr = run_migrad_fixed(fcn, minimum, par, p_try, &mgr_strategy, mgr_tlr, maxcalls);
+        let mgr = run_migrad_fixed(
+            fcn,
+            minimum,
+            &[(par, p_try)],
+            &mgr_strategy,
+            mgr_tlr,
+            maxcalls,
+        );
         nfcn_total += mgr.nfcn();
 
         if !mgr.is_valid() {
@@ -184,7 +198,14 @@ pub fn find_crossing(
 
     // Evaluate
     let p_cross = pmid + a_cross * pdir;
-    let mgr_cross = run_migrad_fixed(fcn, minimum, par, p_cross, &mgr_strategy, mgr_tlr, maxcalls);
+    let mgr_cross = run_migrad_fixed(
+        fcn,
+        minimum,
+        &[(par, p_cross)],
+        &mgr_strategy,
+        mgr_tlr,
+        maxcalls,
+    );
     nfcn_total += mgr_cross.nfcn();
 
     if !mgr_cross.is_valid() {
@@ -273,7 +294,14 @@ pub fn find_crossing(
             return MnCross::limit_reached(nfcn_total);
         }
 
-        let mgr = run_migrad_fixed(fcn, minimum, par, p_try, &mgr_strategy, mgr_tlr, maxcalls);
+        let mgr = run_migrad_fixed(
+            fcn,
+            minimum,
+            &[(par, p_try)],
+            &mgr_strategy,
+            mgr_tlr,
+            maxcalls,
+        );
         nfcn_total += mgr.nfcn();
 
         if !mgr.is_valid() {
@@ -319,12 +347,11 @@ pub fn find_crossing(
     MnCross::invalid(nfcn_total)
 }
 
-/// Run Migrad with one parameter fixed at a given value.
-fn run_migrad_fixed(
+/// Run Migrad with the selected parameters fixed at the supplied values.
+pub(crate) fn run_migrad_fixed(
     fcn: &dyn FCN,
     minimum: &FunctionMinimum,
-    fix_par: usize,
-    fix_val: f64,
+    fixed: &[(usize, f64)],
     strategy: &MnStrategy,
     tolerance: f64,
     maxcalls: usize,
@@ -337,18 +364,16 @@ fn run_migrad_fixed(
         .tolerance(tolerance)
         .max_fcn(maxcalls);
 
-    // Add all parameters from the minimum, with the scan parameter fixed
+    // Preserve fixed and constant parameters from the original fit.
     for i in 0..nparams {
         let p = user_state.parameter(i);
-        let val = if i == fix_par { fix_val } else { p.value() };
-        builder = add_parameter_to_builder(builder, p, val);
-        if i != fix_par && p.is_fixed() && !p.is_const() {
+        let trial = fixed.iter().find(|&&(index, _)| index == i);
+        let value = trial.map_or_else(|| p.value(), |&(_, value)| value);
+        builder = add_parameter_to_builder(builder, p, value);
+        if trial.is_some() || (p.is_fixed() && !p.is_const()) {
             builder = builder.fix(i);
         }
     }
-
-    // Fix the scan parameter.
-    builder = builder.fix(fix_par);
 
     builder.minimize(fcn)
 }

@@ -10,8 +10,12 @@ pub use contours_error::ContoursError;
 use crate::fcn::FCN;
 use crate::minimum::FunctionMinimum;
 use crate::minos::MnMinos;
-use crate::minos::minos_error::MinosError;
+use crate::minos::function_cross::run_migrad_fixed;
+use crate::parameter::MinuitParameter;
 use crate::strategy::MnStrategy;
+
+const LEVEL_TOLERANCE: f64 = 0.01;
+const REFINEMENT_TOLERANCE: f64 = 0.0001;
 
 /// Compute 2D confidence contours.
 /// # Examples
@@ -48,10 +52,10 @@ impl<'a> MnContours<'a> {
 
     /// Compute contour points for parameters `par_x` and `par_y`.
     ///
-    /// Requests at least four points, beginning with the MINOS cardinal points.
-    /// Returns an empty vector if either axis has invalid MINOS errors.
+    /// Requests at least four profiled points. Trials follow rays from the
+    /// fitted minimum. The returned contour can be partial if a constrained
+    /// fit or crossing search fails.
     /// # Examples
-    ///
     /// ```
     /// use minuit2::{MnMigrad, MnContours};
     /// let f = |p: &[f64]| p[0] * p[0] + p[1] * p[1];
@@ -59,145 +63,11 @@ impl<'a> MnContours<'a> {
     /// let points = MnContours::new(&f, &minimum).points(0, 1, 4);
     /// assert_eq!(points.len(), 4);
     /// ```
-    ///
     /// # Panics
     /// Panics if either external parameter index is out of range.
     #[must_use]
-    #[expect(
-        clippy::manual_midpoint,
-        reason = "keeps the operation order of the ROOT reference"
-    )]
-    #[expect(
-        clippy::no_effect_underscore_binding,
-        reason = "retains the reference call budget calculation"
-    )]
     pub fn points(&self, par_x: usize, par_y: usize, npoints: usize) -> Vec<(f64, f64)> {
-        let npoints = npoints.max(4);
-        let nvar = self.minimum.n_variable_params();
-        let _maxcalls = 100 * (npoints + 5) * (nvar + 1);
-
-        let up = self.minimum.up();
-        let user_state = self.minimum.user_state();
-
-        let (x_minos, y_minos) = self.minos_errors(par_x, par_y);
-
-        if !x_minos.is_valid() || !y_minos.is_valid() {
-            return Vec::new();
-        }
-
-        // 4 cardinal points from MINOS
-        let x_val = user_state.parameter(par_x).value();
-        let y_val = user_state.parameter(par_y).value();
-
-        // x_upper: fix x at upper, find y
-        // x_lower: fix x at lower, find y
-        // y_upper: fix y at upper, find x
-        // y_lower: fix y at lower, find x
-        let x_up = x_val + x_minos.upper_error();
-        let x_lo = x_val + x_minos.lower_error(); // lower_error is negative
-        let y_up = y_val + y_minos.upper_error();
-        let y_lo = y_val + y_minos.lower_error();
-
-        // The 4 cardinal points (approximate — on the contour boundary)
-        let mut pts = vec![
-            (x_up, y_val), // right
-            (x_val, y_up), // top
-            (x_lo, y_val), // left
-            (x_val, y_lo), // bottom
-        ];
-
-        if npoints <= 4 {
-            return pts;
-        }
-
-        // Scale factors for distance computation
-        let horizontal_scale = if (x_up - x_lo).abs() > 1e-15 {
-            1.0 / (x_up - x_lo)
-        } else {
-            1.0
-        };
-        let vertical_scale = if (y_up - y_lo).abs() > 1e-15 {
-            1.0 / (y_up - y_lo)
-        } else {
-            1.0
-        };
-
-        // Add more points by bisecting largest gaps
-        let remaining = npoints - 4;
-        for _ in 0..remaining {
-            if pts.len() < 2 {
-                break;
-            }
-
-            // Find largest gap (in scaled distance)
-            let mut max_dist = 0.0_f64;
-            let mut max_idx = 0;
-            for i in 0..pts.len() {
-                let j = (i + 1) % pts.len();
-                let dx = (pts[j].0 - pts[i].0) * horizontal_scale;
-                let dy = (pts[j].1 - pts[i].1) * vertical_scale;
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist > max_dist {
-                    max_dist = dist;
-                    max_idx = i;
-                }
-            }
-
-            let j = (max_idx + 1) % pts.len();
-            let mid_x = 0.5 * (pts[max_idx].0 + pts[j].0);
-            let mid_y = 0.5 * (pts[max_idx].1 + pts[j].1);
-
-            // Perpendicular direction from center
-            let dx = pts[j].0 - pts[max_idx].0;
-            let dy = pts[j].1 - pts[max_idx].1;
-            // Normal to the gap segment, pointing outward from minimum
-            let nx = -dy * horizontal_scale;
-            let ny = dx * vertical_scale;
-            let norm = (nx * nx + ny * ny).sqrt();
-            if norm < 1e-15 {
-                continue;
-            }
-
-            // Try to find a contour point near the midpoint.
-            // Use MnFunctionCross along the perpendicular from the minimum.
-            // For simplicity, we do a scan along the perpendicular direction
-            // from the center (x_val, y_val) through the midpoint.
-            let dir_x = mid_x - x_val;
-            let dir_y = mid_y - y_val;
-
-            // Evaluate function at midpoint to see if we're close to contour
-            let nparams = user_state.len();
-            let mut pars: Vec<f64> = (0..nparams)
-                .map(|i| user_state.parameter(i).value())
-                .collect();
-            pars[par_x] = mid_x;
-            pars[par_y] = mid_y;
-            let f_mid = self.fcn.value(&pars);
-
-            // Adjust: scale to hit the contour F = fmin + up
-            let fmin = self.minimum.fval();
-            let target = fmin + up;
-            let ratio = if (f_mid - fmin).abs() > 1e-15 {
-                (target / (f_mid - fmin)).sqrt()
-            } else {
-                1.0
-            };
-
-            let new_x = x_val + dir_x * ratio;
-            let new_y = y_val + dir_y * ratio;
-
-            // Check it's a reasonable point
-            let seg_dist =
-                ((new_x - pts[max_idx].0).powi(2) + (new_y - pts[max_idx].1).powi(2)).sqrt();
-            if seg_dist < 1e-10 {
-                continue;
-            }
-
-            // Insert after max_idx
-            pts.insert(max_idx + 1, (new_x, new_y));
-        }
-
-        pts
+        self.contour(par_x, par_y, npoints).points
     }
 
     /// Compute full contour with MINOS errors for both axes.
@@ -216,23 +86,255 @@ impl<'a> MnContours<'a> {
     /// Panics if either external parameter index is out of range.
     #[must_use]
     pub fn contour(&self, par_x: usize, par_y: usize, npoints: usize) -> ContoursError {
-        let (x_minos, y_minos) = self.minos_errors(par_x, par_y);
-
-        let pts = self.points(par_x, par_y, npoints);
+        let npoints = npoints.max(4);
+        let state = self.minimum.user_state();
+        let x = state.parameter(par_x);
+        let y = state.parameter(par_y);
+        let minos = MnMinos::new(self.fcn, self.minimum).with_strategy(self.strategy.strategy());
+        let x_minos = minos.minos_error(par_x);
+        let y_minos = minos.minos_error(par_y);
+        let mut profile = Profile {
+            fcn: self.fcn,
+            minimum: self.minimum,
+            strategy: MnStrategy::new(self.strategy.strategy().saturating_sub(1)),
+            max_calls: 100_usize
+                .saturating_mul(npoints.saturating_add(5))
+                .saturating_mul(self.minimum.n_variable_params() + 1),
+            calls: x_minos.nfcn() + y_minos.nfcn(),
+        };
+        let mut points = Vec::new();
+        if par_x != par_y && x_minos.is_valid() && y_minos.is_valid() {
+            let endpoints = [
+                (x, x_minos.upper_error()),
+                (y, y_minos.upper_error()),
+                (x, x_minos.lower_error()),
+                (y, y_minos.lower_error()),
+            ];
+            points = profile.trace(x, y, endpoints, npoints);
+        }
 
         ContoursError {
             par_x,
             par_y,
-            points: pts,
+            points,
             x_minos,
             y_minos,
-            nfcn: 0,
+            nfcn: profile.calls,
         }
     }
+}
 
-    fn minos_errors(&self, par_x: usize, par_y: usize) -> (MinosError, MinosError) {
-        let minos = MnMinos::new(self.fcn, self.minimum).with_strategy(self.strategy.strategy());
+struct Profile<'a> {
+    fcn: &'a dyn FCN,
+    minimum: &'a FunctionMinimum,
+    strategy: MnStrategy,
+    max_calls: usize,
+    calls: usize,
+}
 
-        (minos.minos_error(par_x), minos.minos_error(par_y))
+impl Profile<'_> {
+    fn fit(&mut self, fixed: &[(usize, f64)]) -> Option<FunctionMinimum> {
+        let remaining = self.max_calls.saturating_sub(self.calls);
+        if remaining == 0 {
+            return None;
+        }
+        let result = run_migrad_fixed(
+            self.fcn,
+            self.minimum,
+            fixed,
+            &self.strategy,
+            0.05,
+            remaining,
+        );
+        self.calls += result.nfcn();
+        (result.is_valid() && result.fval().is_finite()).then_some(result)
+    }
+
+    fn trace(
+        &mut self,
+        x: &MinuitParameter,
+        y: &MinuitParameter,
+        endpoints: [(&MinuitParameter, f64); 4],
+        npoints: usize,
+    ) -> Vec<(f64, f64)> {
+        let up = self.minimum.up();
+        if !(up.is_finite() && up > 0.0) {
+            return Vec::new();
+        }
+        let x_span = endpoints[0].1 - endpoints[2].1;
+        let y_span = endpoints[1].1 - endpoints[3].1;
+        if !(x_span > 0.0 && y_span > 0.0) {
+            return Vec::new();
+        }
+        let mut points = Vec::new();
+        for (axis, delta) in endpoints {
+            let value = axis.value() + delta;
+            if !value.is_finite() || in_limits(axis, value).to_bits() != value.to_bits() {
+                return Vec::new();
+            }
+            let Some(result) = self.fit(&[(axis.number(), value)]) else {
+                return Vec::new();
+            };
+            let error = result.fval() - self.minimum.fval() - up;
+            if error.abs() > LEVEL_TOLERANCE * up {
+                return Vec::new();
+            }
+            let state = result.user_state();
+            points.push((
+                state.parameter(x.number()).value(),
+                state.parameter(y.number()).value(),
+            ));
+        }
+
+        while points.len() < npoints {
+            let left = largest_gap(&points, x_span, y_span);
+            let right = (left + 1) % points.len();
+            let midpoint = (
+                points[left].0.midpoint(points[right].0),
+                points[left].1.midpoint(points[right].1),
+            );
+            let Some(point) = self.crossing(x, y, midpoint, up) else {
+                break;
+            };
+            if !splits_gap(points[left], point, points[right], x_span, y_span) {
+                break;
+            }
+            points.insert(left + 1, point);
+        }
+        points
+    }
+
+    // Follow the ray from the fitted minimum through the gap's midpoint.
+    // Profile the remaining parameters at every trial and return only a
+    // coordinate that was actually fitted at the requested objective level.
+    fn crossing(
+        &mut self,
+        x: &MinuitParameter,
+        y: &MinuitParameter,
+        midpoint: (f64, f64),
+        up: f64,
+    ) -> Option<(f64, f64)> {
+        let x_dir = midpoint.0 - x.value();
+        let y_dir = midpoint.1 - y.value();
+        if x_dir == 0.0 && y_dir == 0.0 {
+            return None;
+        }
+        let mut outer = limit_radius(x, x_dir).min(limit_radius(y, y_dir));
+        if outer <= 0.0 {
+            return None;
+        }
+        let mut inner = 0.0;
+        let mut below = -up;
+        let mut above = None;
+        let mut radius = 1.0_f64.min(outer);
+        let mut best = None;
+        let mut best_error = LEVEL_TOLERANCE * up;
+        for trial in 0..32 {
+            let point = (
+                in_limits(x, x.value() + radius * x_dir),
+                in_limits(y, y.value() + radius * y_dir),
+            );
+            let Some(result) = self.fit(&[(x.number(), point.0), (y.number(), point.1)]) else {
+                break;
+            };
+            let increment = result.fval() - self.minimum.fval();
+            let error = increment - up;
+            // Refine well inside the acceptance window so dense contours
+            // improve on their neighboring vertices' chord.
+            if error.abs() <= REFINEMENT_TOLERANCE * up {
+                return Some(point);
+            }
+            if trial == 0 && error > 0.0 {
+                // A chord outside the level set can lead to another arc.
+                // Keep the search on the outward side of an interior chord.
+                return None;
+            }
+            if error.abs() < best_error {
+                best = Some(point);
+                best_error = error.abs();
+            }
+
+            if error > 0.0 {
+                outer = radius;
+                above = Some(error);
+            } else {
+                inner = radius;
+                below = error;
+            }
+
+            if let Some(above) = above {
+                let width = outer - inner;
+                // Keep interpolation inside the bracket even for skewed profiles.
+                radius = inner + width * (-below / (above - below)).clamp(0.1, 0.9);
+            } else {
+                if radius >= outer {
+                    break;
+                }
+                // Quadratic prediction only selects a trial. Its score is
+                // checked by the next constrained fit.
+                let growth = if increment > 0.0 {
+                    (up / increment).sqrt().clamp(1.05, 2.0)
+                } else {
+                    2.0
+                };
+                radius = (radius * growth).min(outer);
+            }
+        }
+        best
+    }
+}
+
+fn largest_gap(points: &[(f64, f64)], x_span: f64, y_span: f64) -> usize {
+    let mut largest = 0.0;
+    let mut index = 0;
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let next = points[(i + 1) % points.len()];
+        let distance = ((next.0 - x) / x_span).hypot((next.1 - y) / y_span);
+        if distance > largest {
+            largest = distance;
+            index = i;
+        }
+    }
+    index
+}
+
+fn splits_gap(
+    left: (f64, f64),
+    point: (f64, f64),
+    right: (f64, f64),
+    x_span: f64,
+    y_span: f64,
+) -> bool {
+    let edge_x = (right.0 - left.0) / x_span;
+    let edge_y = (right.1 - left.1) / y_span;
+    let from_left_x = (point.0 - left.0) / x_span;
+    let from_left_y = (point.1 - left.1) / y_span;
+    let fraction =
+        (from_left_x * edge_x + from_left_y * edge_y) / (edge_x * edge_x + edge_y * edge_y);
+
+    // Reject refinements that collapse toward either neighboring vertex.
+    (0.1..=0.9).contains(&fraction)
+}
+
+fn limit_radius(parameter: &MinuitParameter, direction: f64) -> f64 {
+    if direction > 0.0 && parameter.has_upper_limit() {
+        (parameter.upper_limit() - parameter.value()) / direction
+    } else if direction < 0.0 && parameter.has_lower_limit() {
+        (parameter.lower_limit() - parameter.value()) / direction
+    } else {
+        100.0
+    }
+}
+
+fn in_limits(parameter: &MinuitParameter, value: f64) -> f64 {
+    let value = if parameter.has_lower_limit() {
+        value.max(parameter.lower_limit())
+    } else {
+        value
+    };
+    if parameter.has_upper_limit() {
+        value.min(parameter.upper_limit())
+    } else {
+        value
     }
 }

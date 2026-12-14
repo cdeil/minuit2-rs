@@ -48,6 +48,22 @@ def test_mncontour_is_closed_nx2():
     assert np.allclose(pts[0], pts[-1])
 
 
+def test_mncontour_does_not_close_a_partial_curve():
+    def objective(x, y):
+        if abs(x) > 0.3 and abs(y) > 0.3:
+            return float("nan")
+        return x**2 + y**2
+
+    m = Minuit(objective, x=0.0, y=0.0)
+    m.errors["x"] = 0.25
+    m.errors["y"] = 0.25
+    m.migrad()
+    pts = m.mncontour("x", "y", size=24)
+    assert pts.shape == (4, 2)
+    assert not np.allclose(pts[0], pts[-1])
+    assert np.allclose((pts**2).sum(axis=1), 1.0, atol=0.01)
+
+
 def test_mncontour_cl_not_implemented():
     m = fitted()
     with pytest.raises(NotImplementedError):
