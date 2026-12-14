@@ -307,6 +307,15 @@ impl VariableMetricBuilder {
                     lambda * &current_step,
                     f_new,
                 );
+                // Hesse needs external derivatives at the retained parameters.
+                let gradient = if gradient.external_gradient().is_some()
+                    && fcn.fcn().has_hessian()
+                    && new_params.vec() != params.vec()
+                {
+                    next_grad(&new_params, &gradient)
+                } else {
+                    gradient
+                };
                 trace_iteration(
                     *trace_iter,
                     fcn.num_of_calls(),
@@ -320,7 +329,7 @@ impl VariableMetricBuilder {
                 states.push(MinimumState::new(
                     new_params,
                     current_error.clone(),
-                    gradient.clone(),
+                    gradient,
                     edm,
                     fcn.num_of_calls(),
                 ));
